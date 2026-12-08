@@ -1,4 +1,4 @@
-﻿
+
 
 import os
 from pathlib import Path
@@ -8,6 +8,8 @@ from dotenv import load_dotenv
 from config.settings import settings
 
 load_dotenv()
+if not settings.jira_url:
+    raise ValueError("JIRA_URL is missing. Add JIRA_URL=https://your-domain.atlassian.net to .env")
 JIRA_URL = settings.jira_url.rstrip("/")  # a trailing slash would produce "//" in links
 JIRA_CLOUD_ID = settings.jira_cloud_id
 JIRA_MCP_URL = settings.jira_mcp_url

@@ -1,5 +1,6 @@
-﻿"""Jira agent factory with LLM, middleware, and lifecycle logging."""
+"""Jira agent factory with LLM, middleware, and lifecycle logging."""
 
+import logging
 import time
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
@@ -19,18 +20,11 @@ from middleware.Jira.jira_middleware import (
     ToolOutputCapMiddleware,
 )
 from prompts.jira.jira_prompt import JIRA_SYSTEM_PROMPT
-from Scripts.logging import (
-    log_header,
-    log_info,
-    log_success,
-    log_warning,
-    log_agent_start,
-    log_agent_finish,
-    log_agent_error,
-)
+from llm_factory.Shared_llm import LLMFactory
 
+logger = logging.getLogger(__name__)
 
-MAX_LOOPS = LLM.MAX_LOOPS
+MAX_LOOPS = LLMFactory.MAX_LOOPS
 CHECKPOINTER = InMemorySaver()
 
 # Only these tools are bound to the model. Every bound tool's schema is sent on EVERY model call
@@ -57,11 +51,11 @@ def select_tools(all_tools: list) -> list:
     missing = JIRA_ALLOWED_TOOLS - {t.name for t in kept}
 
     if not kept:
-        log_warning("No allowlisted Jira tools found on the server; using ALL tools (high token cost).")
+        logger.warning("No allowlisted Jira tools found on the server; using ALL tools (high token cost).")
         return all_tools
 
     if missing:
-        log_warning(f"Allowlisted tools not found on the server: {sorted(missing)}")
+        logger.warning(f"Allowlisted tools not found on the server: {sorted(missing)}")
 
     return kept
 
@@ -83,22 +77,22 @@ async def build_jira_agent():
     agent_name = "Jira Agent"
     start_time = time.perf_counter()
 
-    log_header("JIRA AGENT INITIALIZATION")
-    log_agent_start(agent_name)
+    logger.info("JIRA AGENT INITIALIZATION")
+    logger.info("Starting %s", agent_name)
 
     try:
-        llm = LLM().get_llm()
-        log_success("LLM initialized")
+        llm = LLMFactory().get_llm()
+        logger.info("LLM initialized")
 
-        log_info("Initializing Jira MCP client...")
+        logger.info("Initializing Jira MCP client...")
         jira = JiraClient()
 
         async with jira.connect():
             all_tools = jira.get_tools()
             tools = select_tools(all_tools) + [load_skill]
-            log_success(f"Jira tools registered: {len(tools)} ({len(all_tools)} discovered, incl. load_skill)")
+            logger.info(f"Jira tools registered: {len(tools)} ({len(all_tools)} discovered, incl. load_skill)")
 
-            log_info("Configuring agent middleware...")
+            logger.info("Configuring agent middleware...")
 
             # wrap_tool_call order: first = outermost. ArgFix runs first so the approval
             # gate sees the fixed args; ToolOutputCap is innermost so it only trims real results.
@@ -114,10 +108,10 @@ async def build_jira_agent():
             ]
 
             for item in middleware:
-                log_info(f"Middleware registered: {item.__class__.__name__}")
+                logger.info(f"Middleware registered: {item.__class__.__name__}")
 
-            log_success(f"{len(middleware)} middleware components configured")
-            log_info("Creating Jira agent...")
+            logger.info(f"{len(middleware)} middleware components configured")
+            logger.info("Creating Jira agent...")
 
             agent = create_agent(
                 model=llm,
@@ -126,24 +120,22 @@ async def build_jira_agent():
                 middleware=middleware,
                 checkpointer=CHECKPOINTER,
             )
-            log_success("Jira agent created successfully")
+            logger.info("Jira agent created successfully")
 
-            log_success("Jira agent is ready")
-            log_info("Waiting for agent execution...")
+            logger.info("Jira agent is ready")
+            logger.info("Waiting for agent execution...")
             yield agent
 
     except GraphBubbleUp:
         # interrupt() inside a tool (delete approval): control flow, not a failure.
         raise
 
-    except Exception as error:
-        log_agent_error(agent_name, error)
+    except Exception:
+        logger.exception("%s failed", agent_name)
         raise
 
     else:
-        log_agent_finish(
-            agent_name=agent_name,
-            duration=time.perf_counter() - start_time,
-        )
+        logger.info("%s finished in %.2fs", agent_name, time.perf_counter() - start_time)
 
-    finally: log_info("Jira agent lifecycle ended")
+    finally:
+        logger.info("Jira agent lifecycle ended")
